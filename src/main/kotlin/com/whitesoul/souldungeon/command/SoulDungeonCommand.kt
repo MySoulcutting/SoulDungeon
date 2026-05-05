@@ -423,13 +423,17 @@ object SoulDungeonCommand {
             return
         }
         Message.send(sender, "&7开始地图实例性能测试：副本 &f${definition.id}&7，次数 &f${times.coerceIn(1, 20)}&7。")
-        val report = PerformanceBench.benchMap(definition, times)
-        Message.send(sender, "&b[Bench:Map] &7副本：&f${report.dungeonId} &7模板：&f${report.templateWorld}")
-        Message.send(sender, "&7成功/失败：&a${report.successCount}&7/&c${report.failureCount} &7总耗时：&f${report.totalMillis.formatMs()}")
-        Message.send(sender, "&7创建耗时：avg=&f${report.averageCreateMillis().formatMs()} &7min=&f${report.minCreateMillis().formatMs()} &7max=&f${report.maxCreateMillis().formatMs()}")
-        Message.send(sender, "&7销毁耗时：avg=&f${report.averageDestroyMillis().formatMs()} &7内存变化：&f${report.memoryBefore.usedBytes.formatBytes()} -> ${report.memoryAfter.usedBytes.formatBytes()}")
-        report.rounds.filter { !it.success }.take(5).forEach { round ->
-            Message.send(sender, "&c#${round.index} ${round.worldName}: ${round.error}")
+        PerformanceBench.benchMap(definition, times) { report ->
+            Message.send(sender, "&b[Bench:Map] &7副本：&f${report.dungeonId} &7模板：&f${report.templateWorld}")
+            Message.send(sender, "&7模板统计：文件=&f${report.templateStats.fileCount} &7region=&f${report.templateStats.regionFiles} &7体积=&f${report.templateStats.bytes.formatBytes()}")
+            Message.send(sender, "&7成功/失败：&a${report.successCount}&7/&c${report.failureCount} &7总耗时：&f${report.totalMillis.formatMs()}")
+            Message.send(sender, "&7创建总耗时：avg=&f${report.averageCreateMillis().formatMs()} &7min=&f${report.minCreateMillis().formatMs()} &7max=&f${report.maxCreateMillis().formatMs()}")
+            Message.send(sender, "&7线程耗时：异步avg=&f${report.averageAsyncMillis().formatMs()} &7主线程avg=&f${report.averageMainThreadMillis().formatMs()}")
+            Message.send(sender, "&7分项耗时：复制avg=&f${report.averageCopyMillis().formatMs()} &7加载avg=&f${report.averageLoadMillis().formatMs()} &7预加载avg=&f${report.averagePreloadMillis().formatMs()} &7区块avg=&f${"%.1f".format(report.averagePreloadedChunks())}")
+            Message.send(sender, "&7销毁耗时：avg=&f${report.averageDestroyMillis().formatMs()} &7内存变化：&f${report.memoryBefore.usedBytes.formatBytes()} -> ${report.memoryAfter.usedBytes.formatBytes()}")
+            report.rounds.filter { !it.success }.take(5).forEach { round ->
+                Message.send(sender, "&c#${round.index} ${round.worldName}: ${round.error}")
+            }
         }
     }
 

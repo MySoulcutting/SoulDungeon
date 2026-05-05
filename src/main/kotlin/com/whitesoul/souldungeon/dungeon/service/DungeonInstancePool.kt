@@ -17,9 +17,12 @@ object DungeonInstancePool {
     private val idleInstances = linkedMapOf<String, ArrayDeque<DungeonWorldInstance>>()
     private val pendingBuilds = ArrayDeque<String>()
     private var buildTask: PlatformExecutor.PlatformTask? = null
+    private var buildInProgress = false
+    private var generation = 0
 
     fun reload(definitions: Collection<DungeonDefinition>) {
         val staleInstances = synchronized(this) {
+            generation++
             cancelBuildTaskLocked()
             this.definitions.clear()
             definitions.forEach { definition ->
@@ -65,6 +68,35 @@ object DungeonInstancePool {
         return borrowed
     }
 
+    fun release(definition: DungeonDefinition, instance: DungeonWorldInstance): Boolean {
+        if (!SoulDungeonSettings.instancePoolEnabled || !SoulDungeonSettings.instancePoolReuseClosedWorlds) {
+            return false
+        }
+        if (!isEligibleForReturn(definition)) {
+            return false
+        }
+        if (!DungeonMapService.prepareInstanceWorldForReuse(instance)) {
+            debug("实例世界 ${instance.worldName} 清理失败，无法归还实例池。")
+            return false
+        }
+
+        val shouldKeep = synchronized(this) {
+            val key = keyOf(definition)
+            val currentDefinition = definitions[key]
+            val queue = idleInstances.getOrPut(key) { ArrayDeque() }
+            if (SoulDungeonSettings.instancePoolEnabled && SoulDungeonSettings.instancePoolReuseClosedWorlds && currentDefinition != null && queue.size < SoulDungeonSettings.instancePoolMaxIdle) {
+                queue.addLast(instance)
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldKeep) {
+            debug("副本 ${definition.id} 的实例世界已清理并归还实例池：${instance.worldName}")
+        }
+        return shouldKeep
+    }
+
     fun requestRefill(definition: DungeonDefinition, delay: Long = SoulDungeonSettings.instancePoolRefillDelayTicks) {
         synchronized(this) {
             if (!SoulDungeonSettings.instancePoolEnabled) {
@@ -79,6 +111,7 @@ object DungeonInstancePool {
 
     fun shutdown(asyncDelete: Boolean = true) {
         val staleInstances = synchronized(this) {
+            generation++
             cancelBuildTaskLocked()
             definitions.clear()
             drainIdleInstancesLocked()
@@ -94,7 +127,7 @@ object DungeonInstancePool {
         }
         val targetIdle = SoulDungeonSettings.instancePoolMinIdle.coerceAtMost(maxIdle)
         val currentIdle = idleInstances[key]?.size ?: 0
-        val pending = pendingBuilds.count { it == key }
+        val pending = pendingBuilds.count { it == key } + if (buildInProgress) 1 else 0
         val missing = targetIdle - currentIdle - pending
         val room = maxIdle - currentIdle - pending
         val amount = missing.coerceAtMost(room).coerceAtLeast(0)
@@ -104,13 +137,16 @@ object DungeonInstancePool {
     }
 
     private fun startBuildTaskLocked(delay: Long) {
-        if (buildTask != null || pendingBuilds.isEmpty()) {
+        if (buildTask != null || (pendingBuilds.isEmpty() && !buildInProgress)) {
             return
         }
         val interval = SoulDungeonSettings.instancePoolBuildIntervalTicks.coerceAtLeast(1L)
         buildTask = submit(delay = delay, period = interval) {
-            val definition = pollNextBuildDefinition()
-            if (definition == null) {
+            if (isBuildInProgress()) {
+                return@submit
+            }
+            val buildRequest = pollNextBuildDefinition()
+            if (buildRequest == null) {
                 synchronized(this@DungeonInstancePool) {
                     if (buildTask === this) {
                         buildTask = null
@@ -119,46 +155,66 @@ object DungeonInstancePool {
                 cancel()
                 return@submit
             }
-            buildOne(definition)
+            buildOne(buildRequest.definition, buildRequest.generation)
         }
     }
 
-    private fun pollNextBuildDefinition(): DungeonDefinition? {
+    private fun isBuildInProgress(): Boolean {
+        return synchronized(this) { buildInProgress }
+    }
+
+    private fun pollNextBuildDefinition(): BuildRequest? {
         return synchronized(this) {
             while (pendingBuilds.isNotEmpty()) {
                 val key = pendingBuilds.removeFirst()
                 val definition = definitions[key] ?: continue
                 val currentIdle = idleInstances[key]?.size ?: 0
                 if (currentIdle < SoulDungeonSettings.instancePoolMaxIdle) {
-                    return@synchronized definition
+                    buildInProgress = true
+                    return@synchronized BuildRequest(definition, generation)
                 }
             }
             null
         }
     }
 
-    private fun buildOne(definition: DungeonDefinition) {
+    private fun buildOne(definition: DungeonDefinition, buildGeneration: Int) {
         val pooledId = createPooledInstanceId(definition.id)
-        val result = DungeonMapService.createInstanceWorld(definition, pooledId)
-        result.onSuccess { instance ->
-            val shouldKeep = synchronized(this) {
-                val key = keyOf(definition)
-                val queue = idleInstances.getOrPut(key) { ArrayDeque() }
-                val currentDefinition = definitions[key]
-                if (SoulDungeonSettings.instancePoolEnabled && currentDefinition != null && queue.size < SoulDungeonSettings.instancePoolMaxIdle) {
-                    queue.addLast(instance)
-                    true
-                } else {
-                    false
+        DungeonMapService.createInstanceWorldAsync(definition, pooledId).thenAccept { result ->
+            synchronized(this) {
+                buildInProgress = false
+            }
+            result.onSuccess { instance ->
+                val shouldKeep = synchronized(this) {
+                    val key = keyOf(definition)
+                    val queue = idleInstances.getOrPut(key) { ArrayDeque() }
+                    val currentDefinition = definitions[key]
+                    if (generation == buildGeneration && SoulDungeonSettings.instancePoolEnabled && currentDefinition != null && queue.size < SoulDungeonSettings.instancePoolMaxIdle) {
+                        queue.addLast(instance)
+                        true
+                    } else {
+                        false
+                    }
                 }
+                if (shouldKeep) {
+                    debug("已异步预创建副本 ${definition.id} 的实例世界：${instance.worldName}（copy=${instance.createStats.copyMillis.formatMs()} load=${instance.createStats.loadMillis.formatMs()} preload=${instance.createStats.preloadMillis.formatMs()}）")
+                } else {
+                    destroyQuietly(instance)
+                }
+            }.onFailure { throwable ->
+                debug("预创建副本 ${definition.id} 的实例世界失败：${throwable.message ?: throwable.javaClass.simpleName}")
             }
-            if (shouldKeep) {
-                debug("已预创建副本 ${definition.id} 的实例世界：${instance.worldName}")
-            } else {
-                destroyQuietly(instance)
-            }
-        }.onFailure { throwable ->
-            debug("预创建副本 ${definition.id} 的实例世界失败：${throwable.message ?: throwable.javaClass.simpleName}")
+        }
+    }
+
+    private fun isEligibleForReturn(definition: DungeonDefinition): Boolean {
+        return synchronized(this) {
+            val key = keyOf(definition)
+            val queue = idleInstances[key]
+            SoulDungeonSettings.instancePoolEnabled &&
+                SoulDungeonSettings.instancePoolReuseClosedWorlds &&
+                definitions[key] != null &&
+                (queue?.size ?: 0) < SoulDungeonSettings.instancePoolMaxIdle
         }
     }
 
@@ -166,6 +222,7 @@ object DungeonInstancePool {
         buildTask?.cancel()
         buildTask = null
         pendingBuilds.clear()
+        buildInProgress = false
     }
 
     private fun drainIdleInstancesLocked(): List<DungeonWorldInstance> {
@@ -196,4 +253,13 @@ object DungeonInstancePool {
     private fun keyOf(definition: DungeonDefinition): String {
         return definition.id.lowercase(Locale.ROOT)
     }
+
+    private fun Double.formatMs(): String {
+        return "%.2fms".format(this)
+    }
+
+    private data class BuildRequest(
+        val definition: DungeonDefinition,
+        val generation: Int,
+    )
 }

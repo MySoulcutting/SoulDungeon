@@ -1,8 +1,14 @@
 package com.whitesoul.souldungeon.util
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.Locale
 
 object FileCopy {
 
@@ -10,14 +16,26 @@ object FileCopy {
     private val ignoredChunkTemplateNames = setOf("session.lock", "uid.dat", "playerdata", "stats", "advancements", "entities", "poi")
     private val preservedRootFiles = setOf("level.dat")
     private const val CHUNK_FOLDER = "region"
+    private const val REGION_EXTENSION = ".mca"
 
     fun deleteDirectory(target: File) {
         if (!target.exists()) {
             return
         }
-        target.walkBottomUp().forEach { file ->
-            file.delete()
-        }
+        Files.walkFileTree(target.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.deleteIfExists(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                if (exc != null) {
+                    throw exc
+                }
+                Files.deleteIfExists(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 
     fun copyDirectory(source: File, target: File) {
@@ -27,30 +45,77 @@ object FileCopy {
     }
 
     fun copyChunkWorldDirectory(source: File, target: File) {
-        copyDirectory(source, target) { relativeParts, current ->
-            shouldCopyChunkTemplate(relativeParts, current.isDirectory)
+        copyDirectory(source, target) { relativeParts, directory ->
+            shouldCopyChunkTemplate(relativeParts, directory)
         }
     }
 
-    private fun copyDirectory(source: File, target: File, shouldCopy: (List<String>, File) -> Boolean) {
+    fun collectChunkWorldTemplateStats(source: File): TemplateStats {
+        return collectStats(source) { relativeParts, directory ->
+            shouldCopyChunkTemplate(relativeParts, directory)
+        }
+    }
+
+    private fun copyDirectory(source: File, target: File, shouldCopy: (List<String>, Boolean) -> Boolean) {
         require(source.exists() && source.isDirectory) { "源目录不存在或不是文件夹：${source.path}" }
-        if (!target.exists()) {
-            target.mkdirs()
-        }
-        source.walkTopDown().forEach { current ->
-            val relative = source.toPath().relativize(current.toPath())
-            val relativeParts = relative.map { it.toString() }.filter { it.isNotEmpty() }
-            if (!shouldCopy(relativeParts, current)) {
-                return@forEach
+        val sourcePath = source.toPath()
+        val targetPath = target.toPath()
+        Files.createDirectories(targetPath)
+
+        Files.walkFileTree(sourcePath, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val relative = sourcePath.relativize(dir)
+                val relativeParts = relative.toRelativeParts()
+                if (!shouldCopy(relativeParts, true)) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                Files.createDirectories(targetPath.resolve(relative))
+                return FileVisitResult.CONTINUE
             }
-            val destination = target.toPath().resolve(relative)
-            if (current.isDirectory) {
-                Files.createDirectories(destination)
-            } else {
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val relative = sourcePath.relativize(file)
+                val relativeParts = relative.toRelativeParts()
+                if (!shouldCopy(relativeParts, false)) {
+                    return FileVisitResult.CONTINUE
+                }
+                val destination = targetPath.resolve(relative)
                 destination.parent?.let { Files.createDirectories(it) }
-                Files.copy(current.toPath(), destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                return FileVisitResult.CONTINUE
             }
-        }
+        })
+    }
+
+    private fun collectStats(source: File, shouldCopy: (List<String>, Boolean) -> Boolean): TemplateStats {
+        require(source.exists() && source.isDirectory) { "源目录不存在或不是文件夹：${source.path}" }
+        val sourcePath = source.toPath()
+        val stats = MutableTemplateStats()
+        Files.walkFileTree(sourcePath, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val relativeParts = sourcePath.relativize(dir).toRelativeParts()
+                return if (shouldCopy(relativeParts, true)) {
+                    FileVisitResult.CONTINUE
+                } else {
+                    FileVisitResult.SKIP_SUBTREE
+                }
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val relative = sourcePath.relativize(file)
+                val relativeParts = relative.toRelativeParts()
+                if (!shouldCopy(relativeParts, false)) {
+                    return FileVisitResult.CONTINUE
+                }
+                stats.fileCount++
+                stats.bytes += attrs.size()
+                if (relativeParts.firstOrNull() == CHUNK_FOLDER && file.fileName.toString().lowercase(Locale.ROOT).endsWith(REGION_EXTENSION)) {
+                    stats.regionFiles++
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+        return TemplateStats(stats.fileCount, stats.bytes, stats.regionFiles)
     }
 
     private fun shouldCopyChunkTemplate(relativeParts: List<String>, directory: Boolean): Boolean {
@@ -71,4 +136,20 @@ object FileCopy {
 
         return first == CHUNK_FOLDER
     }
+
+    private fun Path.toRelativeParts(): List<String> {
+        return map { it.toString() }.filter { it.isNotEmpty() }
+    }
+
+    data class TemplateStats(
+        val fileCount: Long = 0L,
+        val bytes: Long = 0L,
+        val regionFiles: Long = 0L,
+    )
+
+    private data class MutableTemplateStats(
+        var fileCount: Long = 0L,
+        var bytes: Long = 0L,
+        var regionFiles: Long = 0L,
+    )
 }
