@@ -1,0 +1,22 @@
+# 副本显示名，用于命令提示和消息展示。
+display-name: "示例副本"
+# 副本介绍文本，/sd info 会按行显示。
+description:
+  - "&7这是 SoulDungeon 0.1.0 示例副本。"
+  - "&7请先使用 /sd import world 导入地图模板，再使用 /sd start example 测试。"
+
+map:
+  # 地图模式。INSTANCE 表示每次挑战都基于模板创建独立实例世界。
+  mode: INSTANCE
+  # 地图模板世界名，对应插件目录下 maps/world。
+  world: "world"
+
+# 副本出生点，格式：world,x,y,z,yaw,pitch。INSTANCE 模式下 world 会自动替换为实例世界名。
+spawn: "world,0,80,0,0,0"
+# 离开副本后的固定返回点。删除该节点则返回玩家进入副本前的位置。
+leave-location: "world,0,80,0,0,0"
+
+reward:
+  # 通关后由控制台执行的命令，支持 <player>、<player:uuid>、<dungeon>、<instance>、<time> 等占位符。
+  commands:
+    - "say <player> 完成了示例副本"

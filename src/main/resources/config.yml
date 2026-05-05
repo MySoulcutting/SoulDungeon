@@ -1,0 +1,30 @@
+# SoulDungeon 主配置文件
+options:
+  # 调试模式。启用后会向控制台输出实例创建、关闭、实例池等辅助日志。
+  debug: false
+  # 插件消息前缀，支持 & 颜色代码。
+  prefix: "&8[&bSoulDungeon&8] &f"
+
+server:
+  # 玩家离开或结束副本后恢复的默认游戏模式。
+  default-gamemode: "SURVIVAL"
+
+instance:
+  # 副本实例结束后是否清理实例世界目录。
+  # 当前 INSTANCE 模式会为每次挑战复制地图模板，建议保持开启，避免残留大量世界目录。
+  auto-clean: true
+
+performance:
+  instance-pool:
+    # 是否启用副本实例池。启用后会预创建空闲实例世界，玩家进入副本时优先复用，降低开局卡顿。
+    enable: true
+    # 每个副本最少保持几个空闲实例世界。
+    min-idle:
+    # 每个副本最多缓存几个空闲实例世界，防止占用过多磁盘与内存。
+    max-idle: 4
+    # 运行实例关闭后延迟多少 tick 再补充实例池。
+    refill-delay-ticks: 40
+    # 实例池构建间隔 tick。每次只构建一个实例，避免同一 tick 复制/加载多个世界。
+    build-interval-ticks: 60
+    # 插件启动或 /sd reload 后是否自动预热实例池。
+    auto-prepare-on-reload: true

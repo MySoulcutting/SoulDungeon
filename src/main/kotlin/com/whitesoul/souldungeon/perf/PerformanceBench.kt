@@ -1,0 +1,168 @@
+package com.whitesoul.souldungeon.perf
+
+import com.whitesoul.souldungeon.dungeon.model.DungeonDefinition
+import com.whitesoul.souldungeon.dungeon.model.DungeonLoadReport
+import com.whitesoul.souldungeon.dungeon.service.DungeonMapService
+import com.whitesoul.souldungeon.dungeon.service.DungeonRuntime
+import com.whitesoul.souldungeon.dungeon.service.DungeonService
+import org.bukkit.Bukkit
+import java.util.UUID
+import kotlin.math.max
+
+object PerformanceBench {
+
+    private const val MAX_MAP_BENCH_TIMES = 20
+
+    fun benchMap(definition: DungeonDefinition, rawTimes: Int): MapBenchReport {
+        val times = rawTimes.coerceIn(1, MAX_MAP_BENCH_TIMES)
+        val started = System.nanoTime()
+        val memoryBefore = MemorySnapshot.current()
+        val rounds = arrayListOf<MapBenchRound>()
+
+        repeat(times) { index ->
+            val instanceId = "bench-${definition.id.lowercase()}-${UUID.randomUUID().toString().substring(0, 8)}"
+            val createStart = System.nanoTime()
+            val worldInstance = DungeonMapService.createInstanceWorld(definition, instanceId).getOrElse { throwable ->
+                rounds += MapBenchRound(
+                    index = index + 1,
+                    success = false,
+                    worldName = instanceId,
+                    createMillis = elapsedMillis(createStart),
+                    destroyMillis = 0.0,
+                    error = throwable.message ?: throwable.javaClass.simpleName,
+                )
+                return@repeat
+            }
+            val createMillis = elapsedMillis(createStart)
+            val destroyStart = System.nanoTime()
+            DungeonMapService.destroyInstanceWorld(worldInstance.worldName, worldInstance.folder)
+            val destroyMillis = elapsedMillis(destroyStart)
+            rounds += MapBenchRound(
+                index = index + 1,
+                success = true,
+                worldName = worldInstance.worldName,
+                createMillis = createMillis,
+                destroyMillis = destroyMillis,
+                error = null,
+            )
+        }
+
+        return MapBenchReport(
+            dungeonId = definition.id,
+            templateWorld = definition.mapWorld,
+            requestedTimes = rawTimes,
+            actualTimes = times,
+            totalMillis = elapsedMillis(started),
+            memoryBefore = memoryBefore,
+            memoryAfter = MemorySnapshot.current(),
+            rounds = rounds,
+        )
+    }
+
+    fun benchLoad(): LoadBenchReport {
+        val memoryBefore = MemorySnapshot.current()
+        val started = System.nanoTime()
+        val report = DungeonService.reload()
+        return LoadBenchReport(
+            totalMillis = elapsedMillis(started),
+            memoryBefore = memoryBefore,
+            memoryAfter = MemorySnapshot.current(),
+            report = report,
+        )
+    }
+
+    fun runtimeStats(): RuntimeBenchReport {
+        return RuntimeBenchReport(
+            runningInstances = DungeonRuntime.runningInstances.size,
+            trackedPlayers = DungeonRuntime.trackedPlayers,
+            loadedWorlds = Bukkit.getWorlds().size,
+            memory = MemorySnapshot.current(),
+        )
+    }
+
+    private fun elapsedMillis(started: Long): Double {
+        return (System.nanoTime() - started) / 1_000_000.0
+    }
+
+    data class MapBenchReport(
+        val dungeonId: String,
+        val templateWorld: String,
+        val requestedTimes: Int,
+        val actualTimes: Int,
+        val totalMillis: Double,
+        val memoryBefore: MemorySnapshot,
+        val memoryAfter: MemorySnapshot,
+        val rounds: List<MapBenchRound>,
+    ) {
+
+        val successCount: Int = rounds.count { it.success }
+        val failureCount: Int = rounds.count { !it.success }
+        val createTimes: List<Double> = rounds.filter { it.success }.map { it.createMillis }
+        val destroyTimes: List<Double> = rounds.filter { it.success }.map { it.destroyMillis }
+
+        fun averageCreateMillis(): Double {
+            return createTimes.averageOrZero()
+        }
+
+        fun minCreateMillis(): Double {
+            return createTimes.minOrNull() ?: 0.0
+        }
+
+        fun maxCreateMillis(): Double {
+            return createTimes.maxOrNull() ?: 0.0
+        }
+
+        fun averageDestroyMillis(): Double {
+            return destroyTimes.averageOrZero()
+        }
+    }
+
+    data class MapBenchRound(
+        val index: Int,
+        val success: Boolean,
+        val worldName: String,
+        val createMillis: Double,
+        val destroyMillis: Double,
+        val error: String?,
+    )
+
+    data class LoadBenchReport(
+        val totalMillis: Double,
+        val memoryBefore: MemorySnapshot,
+        val memoryAfter: MemorySnapshot,
+        val report: DungeonLoadReport,
+    )
+
+    data class RuntimeBenchReport(
+        val runningInstances: Int,
+        val trackedPlayers: Int,
+        val loadedWorlds: Int,
+        val memory: MemorySnapshot,
+    )
+
+    data class MemorySnapshot(
+        val usedBytes: Long,
+        val totalBytes: Long,
+        val maxBytes: Long,
+    ) {
+
+        val freeBytes: Long
+            get() = max(0, totalBytes - usedBytes)
+
+        companion object {
+
+            fun current(): MemorySnapshot {
+                val runtime = Runtime.getRuntime()
+                return MemorySnapshot(
+                    usedBytes = runtime.totalMemory() - runtime.freeMemory(),
+                    totalBytes = runtime.totalMemory(),
+                    maxBytes = runtime.maxMemory(),
+                )
+            }
+        }
+    }
+
+    private fun List<Double>.averageOrZero(): Double {
+        return if (isEmpty()) 0.0 else average()
+    }
+}
