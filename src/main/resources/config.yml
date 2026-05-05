@@ -1,6 +1,6 @@
 # SoulDungeon 主配置文件
 options:
-  # 调试模式。启用后会向控制台输出实例创建、关闭、实例池等辅助日志。
+  # 调试模式。启用后会向控制台输出实例创建、关闭、实例池、怪物波次等辅助日志。
   debug: false
   # 插件消息前缀，支持 & 颜色代码。
   prefix: "&8[&bSoulDungeon&8] &f"
@@ -14,12 +14,20 @@ instance:
   # 当前 INSTANCE 模式会为每次挑战复制地图模板，建议保持开启，避免残留大量世界目录。
   auto-clean: true
 
+hooks:
+  # 是否启用 MythicMobs 对接。关闭后 type=MYTHIC 的怪物不会生成。
+  mythic-mobs: true
+
+monster:
+  # 副本结束、玩家离开或管理员停止时，是否移除本实例尚存的追踪怪物。
+  remove-on-cleanup: true
+
 performance:
   instance-pool:
     # 是否启用副本实例池。启用后会预创建空闲实例世界，玩家进入副本时优先复用，降低开局卡顿。
     enable: true
     # 每个副本最少保持几个空闲实例世界。
-    min-idle:
+    min-idle: 1
     # 每个副本最多缓存几个空闲实例世界，防止占用过多磁盘与内存。
     max-idle: 4
     # 运行实例关闭后延迟多少 tick 再补充实例池。

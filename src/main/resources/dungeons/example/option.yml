@@ -2,8 +2,9 @@
 display-name: "示例副本"
 # 副本介绍文本，/sd info 会按行显示。
 description:
-  - "&7这是 SoulDungeon 0.1.0 示例副本。"
+  - "&7这是 SoulDungeon 0.2.0 示例副本，包含原版怪物波次与 MythicMobs Boss 示例。"
   - "&7请先使用 /sd import world 导入地图模板，再使用 /sd start example 测试。"
+  - "&7Boss 组需要安装 MythicMobs 且存在 CaveBoss 怪物配置。"
 
 map:
   # 地图模式。INSTANCE 表示每次挑战都基于模板创建独立实例世界。
@@ -15,8 +16,3 @@ map:
 spawn: "world,0,80,0,0,0"
 # 离开副本后的固定返回点。删除该节点则返回玩家进入副本前的位置。
 leave-location: "world,0,80,0,0,0"
-
-reward:
-  # 通关后由控制台执行的命令，支持 <player>、<player:uuid>、<dungeon>、<instance>、<time> 等占位符。
-  commands:
-    - "say <player> 完成了示例副本"

@@ -14,7 +14,7 @@ object SoulDungeon : Plugin() {
         SoulDungeonSettings.reload()
         val report = DungeonService.reload()
         DungeonInstancePool.reload(DungeonService.dungeons)
-        info("SoulDungeon v0.1.0 enabled. Loaded ${report.loaded} dungeon(s), ${report.failed} failed.")
+        info("SoulDungeon v0.2.0 enabled. Loaded ${report.loaded} dungeon(s), ${report.failed} failed.")
         report.errors.forEach { warning("Dungeon load failed: $it") }
     }
 

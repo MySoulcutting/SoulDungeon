@@ -38,6 +38,12 @@ object SoulDungeonSettings {
     var instancePoolAutoPrepareOnReload: Boolean = true
         private set
 
+    var mythicMobsHookEnabled: Boolean = true
+        private set
+
+    var monsterRemoveOnCleanup: Boolean = true
+        private set
+
     fun reload() {
         getDataFolder().mkdirs()
         val file = File(getDataFolder(), "config.yml")
@@ -55,6 +61,8 @@ object SoulDungeonSettings {
         instancePoolRefillDelayTicks = config.getLong("performance.instance-pool.refill-delay-ticks", 100L).coerceAtLeast(0L)
         instancePoolBuildIntervalTicks = config.getLong("performance.instance-pool.build-interval-ticks", 100L).coerceAtLeast(1L)
         instancePoolAutoPrepareOnReload = config.getBoolean("performance.instance-pool.auto-prepare-on-reload", true)
+        mythicMobsHookEnabled = config.getBoolean("hooks.mythic-mobs", true)
+        monsterRemoveOnCleanup = config.getBoolean("monster.remove-on-cleanup", true)
     }
 
     private fun parseGameMode(value: String?): GameMode {

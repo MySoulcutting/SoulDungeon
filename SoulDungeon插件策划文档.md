@@ -404,7 +404,7 @@ tasks:
       60:
         - "$message{type=text;text=&e副本剩余 60 秒} @player"
       300:
-        - "$end{type=FAILURE;text=挑战超时;reward=false} @dungeon"
+        - "$end{type=FAILURE;text=挑战超时} @dungeon"
 
   area_check:
     mode: CYCLE

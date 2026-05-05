@@ -1,5 +1,7 @@
 package com.whitesoul.souldungeon.dungeon.model
 
+import com.whitesoul.souldungeon.dungeon.model.monster.DungeonTrackedMob
+import taboolib.common.platform.service.PlatformExecutor
 import java.io.File
 import java.util.UUID
 
@@ -12,6 +14,11 @@ data class DungeonInstance(
     val worldFolder: File?,
     val startedAt: Long = System.currentTimeMillis(),
     var state: DungeonState = DungeonState.RUNNING,
+    val trackedMobs: MutableMap<UUID, DungeonTrackedMob> = linkedMapOf(),
+    val groupKillCounts: MutableMap<String, MutableMap<String, Int>> = linkedMapOf(),
+    val activeMonsterGroups: MutableSet<String> = linkedSetOf(),
+    val completedMonsterGroups: MutableSet<String> = linkedSetOf(),
+    val scheduledScriptTasks: MutableList<PlatformExecutor.PlatformTask> = arrayListOf(),
 ) {
 
     fun contains(uuid: UUID): Boolean {

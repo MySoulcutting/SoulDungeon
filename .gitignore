@@ -1,5 +1,8 @@
 .gradle
 .idea
 build
+docs/node_modules
+docs/.vitepress/cache
+docs/.vitepress/dist
 .narrafork/
 .worktrees/

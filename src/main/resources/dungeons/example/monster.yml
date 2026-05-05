@@ -1,0 +1,35 @@
+# SoulDungeon 0.2.0 怪物配置示例
+# groups 定义怪物波次。spawn 使用 $mob 动作，point 直接写 x,y,z，实际世界会使用当前副本实例世界。
+groups:
+  wave_1:
+    auto-start: true
+    spawn:
+      - "$mob{type=VANILLA;name=ZOMBIE;point=0,80,0;amount=2;radius=2} @dungeon"
+      - "$mob{type=VANILLA;name=SKELETON;point=2,80,0;amount=1;radius=2} @dungeon"
+    condition:
+      - "$kill-any{mobname=ZOMBIE,SKELETON;amount=3} @system"
+    end-script:
+      - "$message{text=&a第一波已清理，Boss 将在 5 秒后出现。} @player"
+      - "$delay{time=100;script=start_boss} @dungeon"
+
+  # 需要安装 MythicMobs，并在 MythicMobs 中配置 CaveBoss 后才能生成。
+  boss:
+    auto-start: false
+    spawn:
+      - "$mob{type=MYTHIC;name=CaveBoss;point=5,80,0;amount=1;level=1} @dungeon"
+    condition:
+      - "$kill{mob=CaveBoss;amount=1} @system"
+    end-script:
+      - "$title{title=&a副本通关！;subtitle=&7奖励已发放;stay=60} @player"
+      - "$sound{name=UI_TOAST_CHALLENGE_COMPLETE;volume=1;pitch=1} @player"
+      - "$command{sender=console;command=say <player> 完成了示例副本} @player"
+      - "$end{type=COMPLETE;delay=60} @dungeon"
+
+scripts:
+  start_boss:
+    - "$move{x=0;y=80;z=0;yaw=0;pitch=90} @player"
+    - "$title{title=&cBoss 出现！;subtitle=&7准备战斗;stay=60} @player"
+    - "$sound{name=ENTITY_WITHER_SPAWN;volume=1;pitch=1} @player"
+    - "$heal{health=true;food=true;clear-effect=false} @player"
+    - "$effect{name=SPEED;duration=100;amplifier=0} @player"
+    - "$monstergroup{group=boss;operation=start} @dungeon"

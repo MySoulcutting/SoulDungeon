@@ -67,6 +67,7 @@ object DungeonService {
             ?: error("spawn 节点无效，格式应为 world,x,y,z,yaw,pitch")
         val leaveLocation = DungeonLocation.parse(config.getString("leave-location"))
         val mapWorld = config.getString("map.world", spawn.world) ?: spawn.world
+        val monsterConfig = DungeonMonsterConfigLoader.load(File(file.parentFile, "monster.yml"))
         return DungeonDefinition(
             id = id,
             displayName = config.getString("display-name", id) ?: id,
@@ -75,8 +76,9 @@ object DungeonService {
             mapWorld = mapWorld,
             spawn = spawn,
             leaveLocation = leaveLocation,
-            rewardCommands = config.getStringList("reward.commands"),
             file = file,
+            monsterGroups = monsterConfig.groups,
+            scripts = monsterConfig.scripts,
         )
     }
 

@@ -114,11 +114,6 @@ object DungeonMapService {
             spawn: ${"$worldName,$x,$y,$z,$yaw,$pitch".yamlQuote()}
             # 离开副本后的固定返回点。删除该节点则返回玩家进入副本前的位置。
             # leave-location: ${"$worldName,$x,$y,$z,$yaw,$pitch".yamlQuote()}
-
-            reward:
-              # 通关后由控制台执行的命令，支持 <player>、<player:uuid>、<dungeon>、<instance>、<time> 等占位符。
-              commands:
-                - ${"say <player> 完成了副本 $worldName".yamlQuote()}
         """.trimIndent() + "\n"
     }
 

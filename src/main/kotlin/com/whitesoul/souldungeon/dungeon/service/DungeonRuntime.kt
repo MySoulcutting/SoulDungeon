@@ -62,6 +62,7 @@ object DungeonRuntime {
 
         player.teleport(spawn)
         Message.send(player, "&a已进入副本 &f${definition.displayName} &7(实例：${instance.id}，世界：${worldInstance.worldName})")
+        DungeonMonsterService.startAutoGroups(instance)
         return DungeonOperationResult.success("副本启动成功。", instance)
     }
 
@@ -91,33 +92,45 @@ object DungeonRuntime {
     @Synchronized
     fun complete(player: Player): DungeonOperationResult {
         val instance = getInstance(player) ?: return DungeonOperationResult.failure("你当前不在副本中。")
-        endInstance(instance, DungeonEndReason.COMPLETE, reward = true)
+        endInstance(instance, DungeonEndReason.COMPLETE)
         return DungeonOperationResult.success("副本已通关。", instance)
     }
 
     @Synchronized
     fun fail(player: Player): DungeonOperationResult {
         val instance = getInstance(player) ?: return DungeonOperationResult.failure("你当前不在副本中。")
-        endInstance(instance, DungeonEndReason.FAILURE, reward = false)
+        endInstance(instance, DungeonEndReason.FAILURE)
         return DungeonOperationResult.success("副本已判定失败。", instance)
     }
 
     @Synchronized
     fun stop(instanceId: String): DungeonOperationResult {
         val instance = getInstance(instanceId) ?: return DungeonOperationResult.failure("找不到运行实例：$instanceId")
-        endInstance(instance, DungeonEndReason.ADMIN_STOP, reward = false)
+        endInstance(instance, DungeonEndReason.ADMIN_STOP)
         return DungeonOperationResult.success("实例 ${instance.id} 已停止。", instance)
+    }
+
+    @Synchronized
+    fun end(instance: DungeonInstance, reason: DungeonEndReason): DungeonOperationResult {
+        if (instances[instance.id] !== instance) {
+            return DungeonOperationResult.failure("实例 ${instance.id} 已不在运行列表中。")
+        }
+        if (instance.state != DungeonState.RUNNING) {
+            return DungeonOperationResult.failure("实例 ${instance.id} 当前状态不可结束：${instance.state.name}")
+        }
+        endInstance(instance, reason)
+        return DungeonOperationResult.success("实例 ${instance.id} 已结束。", instance)
     }
 
     @Synchronized
     fun shutdownAll() {
         instances.values.toList().forEach { instance ->
-            endInstance(instance, DungeonEndReason.PLUGIN_DISABLE, reward = false)
+            endInstance(instance, DungeonEndReason.PLUGIN_DISABLE)
         }
         DungeonInstancePool.shutdown(asyncDelete = false)
     }
 
-    private fun endInstance(instance: DungeonInstance, reason: DungeonEndReason, reward: Boolean) {
+    private fun endInstance(instance: DungeonInstance, reason: DungeonEndReason) {
         instance.state = when (reason) {
             DungeonEndReason.COMPLETE -> DungeonState.COMPLETED
             DungeonEndReason.FAILURE -> DungeonState.FAILED
@@ -128,9 +141,6 @@ object DungeonRuntime {
             val player = Bukkit.getPlayer(uuid)
             playerIndex -= uuid
             if (player != null) {
-                if (reward) {
-                    executeRewards(instance, player)
-                }
                 Message.send(player, "&7副本 &f${instance.definition.displayName} &7已结束，原因：&f${reason.displayName}&7。")
                 teleportToExit(player, instance)
                 player.gameMode = SoulDungeonSettings.defaultGameMode
@@ -140,6 +150,7 @@ object DungeonRuntime {
     }
 
     private fun closeInstance(instance: DungeonInstance, reason: DungeonEndReason) {
+        DungeonMonsterService.cleanup(instance)
         instance.state = DungeonState.CLOSED
         instance.players.forEach { playerIndex -= it }
         instance.players.clear()
@@ -152,24 +163,6 @@ object DungeonRuntime {
         if (SoulDungeonSettings.debug) {
             Bukkit.getConsoleSender().sendMessage(Message.prefixed("&7实例 ${instance.id} 已关闭，原因：${reason.displayName}"))
         }
-    }
-
-    private fun executeRewards(instance: DungeonInstance, player: Player) {
-        instance.definition.rewardCommands.forEach { rawCommand ->
-            val command = applyPlaceholders(rawCommand, instance, player)
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), Message.color(command))
-        }
-    }
-
-    private fun applyPlaceholders(raw: String, instance: DungeonInstance, player: Player): String {
-        return raw
-            .replace("<player>", player.name)
-            .replace("<player:name>", player.name)
-            .replace("<player:uuid>", player.uniqueId.toString())
-            .replace("<dungeon>", instance.definition.id)
-            .replace("<dungeon:name>", instance.definition.displayName)
-            .replace("<instance>", instance.id)
-            .replace("<time>", instance.elapsedSeconds().toString())
     }
 
     private fun teleportToExit(player: Player, instance: DungeonInstance) {

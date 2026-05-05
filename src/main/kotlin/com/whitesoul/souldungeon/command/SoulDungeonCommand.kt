@@ -3,6 +3,7 @@ package com.whitesoul.souldungeon.command
 import com.whitesoul.souldungeon.config.SoulDungeonSettings
 import com.whitesoul.souldungeon.dungeon.service.DungeonInstancePool
 import com.whitesoul.souldungeon.dungeon.service.DungeonMapService
+import com.whitesoul.souldungeon.dungeon.service.DungeonMonsterService
 import com.whitesoul.souldungeon.dungeon.service.DungeonRuntime
 import com.whitesoul.souldungeon.dungeon.service.DungeonService
 import com.whitesoul.souldungeon.perf.PerformanceBench
@@ -134,6 +135,42 @@ object SoulDungeonCommand {
     }
 
     @CommandBody(permission = "souldungeon.admin")
+    val group = subCommand {
+        literal("start") {
+            dynamic("group") {
+                suggestionUncheck<ProxyCommandSender> { sender, _ -> suggestMonsterGroups(sender) }
+                execute<ProxyCommandSender> { sender, context, _ ->
+                    operateMonsterGroup(sender, context["group"], start = true)
+                }
+            }
+            execute<ProxyCommandSender> { sender, _, _ ->
+                Message.send(sender, "&c用法：/sd group start <怪物组>")
+            }
+        }
+        literal("stop") {
+            dynamic("group") {
+                suggestionUncheck<ProxyCommandSender> { sender, _ -> suggestMonsterGroups(sender) }
+                execute<ProxyCommandSender> { sender, context, _ ->
+                    operateMonsterGroup(sender, context["group"], start = false)
+                }
+            }
+            execute<ProxyCommandSender> { sender, _, _ ->
+                Message.send(sender, "&c用法：/sd group stop <怪物组>")
+            }
+        }
+        execute<ProxyCommandSender> { sender, _, _ ->
+            Message.send(sender, "&c用法：/sd group <start|stop> <怪物组>")
+        }
+    }
+
+    @CommandBody(permission = "souldungeon.admin")
+    val mobs = subCommand {
+        execute<ProxyCommandSender> { sender, _, _ ->
+            showMobs(sender)
+        }
+    }
+
+    @CommandBody(permission = "souldungeon.admin")
     val bench = subCommand {
         literal("map") {
             dynamic("dungeon") {
@@ -166,7 +203,7 @@ object SoulDungeonCommand {
 
 
     private fun sendHelp(sender: ProxyCommandSender) {
-        Message.send(sender, "&bSoulDungeon &7v0.1.0 命令帮助")
+        Message.send(sender, "&bSoulDungeon &7v0.2.0 命令帮助")
         Message.send(sender, "&f/sd list &7- 查看可挑战副本")
         Message.send(sender, "&f/sd info <副本> &7- 查看副本信息")
         Message.send(sender, "&f/sd start <副本> &7- 开始副本")
@@ -178,6 +215,8 @@ object SoulDungeonCommand {
             Message.send(sender, "&f/sd stop <实例> &7- 停止运行实例")
             Message.send(sender, "&f/sd complete &7- 将当前副本判定为通关")
             Message.send(sender, "&f/sd fail &7- 将当前副本判定为失败")
+            Message.send(sender, "&f/sd group <start|stop> <怪物组> &7- 调试怪物组")
+            Message.send(sender, "&f/sd mobs &7- 查看当前副本怪物状态")
             Message.send(sender, "&f/sd bench <map|load|runtime> &7- 性能测试")
         }
     }
@@ -213,7 +252,8 @@ object SoulDungeonCommand {
         Message.send(sender, "&b${definition.displayName} &7(${definition.id})")
         definition.description.forEach { line -> Message.send(sender, line) }
         Message.send(sender, "&7地图模式：&f${definition.mapMode.name} &7世界：&f${definition.mapWorld}")
-        Message.send(sender, "&7奖励命令：&f${definition.rewardCommands.size} 条")
+        Message.send(sender, "&7怪物组：&f${definition.monsterGroups.size}")
+        Message.send(sender, "&7脚本组：&f${definition.scripts.size}")
     }
 
     private fun startDungeon(sender: ProxyCommandSender, id: String?) {
@@ -289,7 +329,7 @@ object SoulDungeonCommand {
         }
         Message.send(sender, "&7运行实例：")
         instances.forEach { instance ->
-            Message.send(sender, "&f- ${instance.id} &7副本：${instance.definition.id}，玩家：${instance.players.size}，运行：${instance.elapsedSeconds()}s")
+            Message.send(sender, "&f- ${instance.id} &7副本：${instance.definition.id}，玩家：${instance.players.size}，怪物：${instance.trackedMobs.size}，运行：${instance.elapsedSeconds()}s")
         }
     }
 
@@ -321,6 +361,56 @@ object SoulDungeonCommand {
         val player = sender.asPlayer() ?: return
         val result = DungeonRuntime.fail(player)
         Message.send(sender, if (result.success) "&a${result.message}" else "&c${result.message}")
+    }
+
+    private fun operateMonsterGroup(sender: ProxyCommandSender, groupId: String?, start: Boolean) {
+        if (!check(sender, "souldungeon.admin")) {
+            return
+        }
+        val player = sender.asPlayer() ?: return
+        if (groupId.isNullOrBlank()) {
+            Message.send(sender, if (start) "&c用法：/sd group start <怪物组>" else "&c用法：/sd group stop <怪物组>")
+            return
+        }
+        val instance = DungeonRuntime.getInstance(player)
+        if (instance == null) {
+            Message.send(sender, "&c你当前不在副本中。")
+            return
+        }
+        val result = if (start) {
+            DungeonMonsterService.startGroup(instance, groupId)
+        } else {
+            DungeonMonsterService.stopGroup(instance, groupId)
+        }
+        Message.send(sender, if (result.success) "&a${result.message}" else "&c${result.message}")
+    }
+
+    private fun showMobs(sender: ProxyCommandSender) {
+        if (!check(sender, "souldungeon.admin")) {
+            return
+        }
+        val player = sender.asPlayer() ?: return
+        val instance = DungeonRuntime.getInstance(player)
+        if (instance == null) {
+            Message.send(sender, "&c你当前不在副本中。")
+            return
+        }
+        Message.send(sender, "&b实例 ${instance.id} 怪物状态")
+        DungeonMonsterService.statusLines(instance).forEach { line -> Message.send(sender, line) }
+    }
+
+    private fun suggestMonsterGroups(sender: ProxyCommandSender): List<String> {
+        if (sender is ProxyPlayer) {
+            val player: Player = sender.cast()
+            val instance = DungeonRuntime.getInstance(player)
+            if (instance != null) {
+                return instance.definition.monsterGroups.keys.toList()
+            }
+        }
+        return DungeonService.dungeons
+            .flatMap { it.monsterGroups.keys }
+            .distinct()
+            .sorted()
     }
 
     private fun benchMap(sender: ProxyCommandSender, dungeonId: String, times: Int) {
