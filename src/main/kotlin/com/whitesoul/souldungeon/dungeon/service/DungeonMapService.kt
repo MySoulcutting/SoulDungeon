@@ -9,11 +9,6 @@ import com.whitesoul.souldungeon.util.FileCopy
 import org.bukkit.Bukkit
 import org.bukkit.World
 import org.bukkit.WorldCreator
-import org.bukkit.entity.ExperienceOrb
-import org.bukkit.entity.Item
-import org.bukkit.entity.Monster
-import org.bukkit.entity.Player
-import org.bukkit.entity.Projectile
 import org.bukkit.generator.BlockPopulator
 import org.bukkit.generator.ChunkGenerator
 import org.bukkit.generator.WorldInfo
@@ -66,24 +61,47 @@ object DungeonMapService {
         override fun shouldGenerateStructures(worldInfo: WorldInfo, random: Random, chunkX: Int, chunkZ: Int): Boolean = false
     }
 
-    fun importWorld(worldName: String): DungeonOperationResult {
+    fun importWorldAsync(worldName: String): CompletableFuture<DungeonOperationResult> {
+        val future = CompletableFuture<DungeonOperationResult>()
+        if (!Bukkit.isPrimaryThread()) {
+            submit { startWorldImport(worldName, future) }
+        } else {
+            startWorldImport(worldName, future)
+        }
+        return future
+    }
+
+    private fun startWorldImport(worldName: String, future: CompletableFuture<DungeonOperationResult>) {
         val source = File(Bukkit.getWorldContainer(), worldName)
         if (!source.exists() || !source.isDirectory) {
-            return DungeonOperationResult.failure("找不到世界目录：${source.path}")
+            future.complete(DungeonOperationResult.failure("找不到世界目录：${source.path}"))
+            return
         }
 
         val target = getTemplateFolder(worldName)
         if (target.exists()) {
             val configMessage = createDefaultDungeonConfig(worldName)
-            return DungeonOperationResult.success("地图模板 maps/$worldName 已存在，$configMessage")
+            future.complete(DungeonOperationResult.success("地图模板 maps/$worldName 已存在，$configMessage"))
+            return
         }
 
-        return runCatching {
-            FileCopy.copyChunkWorldDirectory(source, target)
-            val configMessage = createDefaultDungeonConfig(worldName)
-            DungeonOperationResult.success("地图 $worldName 的区块数据已导入到 ${target.path}，$configMessage")
-        }.getOrElse { throwable ->
-            DungeonOperationResult.failure("导入地图失败：${throwable.message ?: throwable.javaClass.simpleName}")
+        // 先在主线程刷新已加载世界，再将大量文件复制移到异步线程。
+        Bukkit.getWorld(worldName)?.save()
+        submitAsync {
+            val copyResult = runCatching { FileCopy.copyChunkWorldDirectory(source, target) }
+                .onFailure { runCatching { FileCopy.deleteDirectory(target) } }
+            submit {
+                val result = copyResult.fold(
+                    onSuccess = {
+                        val configMessage = createDefaultDungeonConfig(worldName)
+                        DungeonOperationResult.success("地图 $worldName 的区块数据已导入到 ${target.path}，$configMessage")
+                    },
+                    onFailure = { throwable ->
+                        DungeonOperationResult.failure("导入地图失败：${throwable.message ?: throwable.javaClass.simpleName}")
+                    },
+                )
+                future.complete(result)
+            }
         }
     }
 
@@ -130,7 +148,6 @@ object DungeonMapService {
                     if (!world.name.equals(worldName, ignoreCase = true)) {
                         error("实例世界名异常：期望 $worldName，实际 ${world.name}")
                     }
-                    world.setKeepSpawnInMemory(false)
                     world.setAutoSave(false)
 
                     val preloadStart = System.nanoTime()
@@ -168,40 +185,26 @@ object DungeonMapService {
     }
 
     @Suppress("DEPRECATION")
-    fun prepareInstanceWorldForReuse(instance: DungeonWorldInstance): Boolean {
-        val world = Bukkit.getWorld(instance.worldName) ?: return false
-        if (!instance.folder.exists() || !instance.folder.isDirectory) {
-            return false
-        }
-        world.entities.toList().forEach { entity ->
-            if (entity is Player) {
-                return@forEach
-            }
-            if (entity is Item || entity is ExperienceOrb || entity is Projectile || entity is Monster) {
-                entity.remove()
-            }
-        }
-        world.setKeepSpawnInMemory(false)
-        world.setAutoSave(false)
-        return true
-    }
-
-    @Suppress("DEPRECATION")
-    fun destroyInstanceWorld(worldName: String?, folder: File?, asyncDelete: Boolean = true) {
+    fun destroyInstanceWorld(worldName: String?, folder: File?, asyncDelete: Boolean = true, deleteFolder: Boolean = true) {
         if (worldName.isNullOrBlank() || folder == null) {
             return
         }
         if (!Bukkit.isPrimaryThread()) {
             submit {
-                destroyInstanceWorld(worldName, folder, asyncDelete)
+                destroyInstanceWorld(worldName, folder, asyncDelete, deleteFolder)
             }
             return
         }
         val world = Bukkit.getWorld(worldName)
         if (world != null) {
             world.setAutoSave(false)
-            world.setKeepSpawnInMemory(false)
-            Bukkit.unloadWorld(world, false)
+            if (!Bukkit.unloadWorld(world, false)) {
+                Bukkit.getLogger().warning("[SoulDungeon] 实例世界 $worldName 卸载失败，已跳过目录删除以避免损坏正在使用的世界。")
+                return
+            }
+        }
+        if (!deleteFolder) {
+            return
         }
         if (asyncDelete) {
             submitAsync {
@@ -216,7 +219,6 @@ object DungeonMapService {
         val creator = WorldCreator(worldName)
         creator.generator(emptyChunkGenerator)
         creator.generateStructures(false)
-        creator.keepSpawnInMemory(false)
         return Bukkit.createWorld(creator)
             ?: error("Bukkit 无法加载实例世界：$worldName")
     }
@@ -225,8 +227,8 @@ object DungeonMapService {
         val chunks = linkedSetOf<Pair<Int, Int>>()
         val preloadRadius = SoulDungeonSettings.chunkPreloadRadius
         addPreloadArea(chunks, definition.spawn.x, definition.spawn.z, preloadRadius)
-        definition.monsterGroups.values.forEach { group ->
-            group.spawnRules.forEach { rule ->
+        definition.stages.values.forEach { stage ->
+            stage.spawnRules.forEach { rule ->
                 addPreloadArea(chunks, rule.point.x, rule.point.z, preloadRadius)
             }
         }

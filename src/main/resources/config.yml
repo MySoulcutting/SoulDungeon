@@ -6,12 +6,12 @@ options:
   prefix: "&8[&bSoulDungeon&8] &f"
 
 server:
-  # 玩家离开或结束副本后恢复的默认游戏模式。
+  # 无法取得玩家进本前模式时使用的兜底游戏模式；正常退出会恢复原模式。
   default-gamemode: "SURVIVAL"
 
 instance:
   # 副本实例世界所在的服务器世界目录子文件夹。
-  # 例如默认值会把实例世界创建到 ./souldungeon_instances/<实例名>，避免散落在服务器主目录。
+  # 例如默认值会把实例世界创建到 ./souldungeon/<实例名>，避免散落在服务器主目录。
   world-folder: "souldungeon"
   # 副本实例结束后是否清理实例世界目录。
   # 当前 INSTANCE 模式会为每次挑战复制地图模板，建议保持开启，避免残留大量世界目录。
@@ -25,6 +25,10 @@ monster:
   # 副本结束、玩家离开或管理员停止时，是否移除本实例尚存的追踪怪物。
   remove-on-cleanup: true
 
+team:
+  # 队伍人数上限。
+  max-size: 5
+
 protection:
   # 副本内是否禁止玩家破坏方块。
   block-break: true
@@ -35,8 +39,11 @@ protection:
 
 performance:
   chunk-preload:
-    # 实例世界加载后预加载出生点与刷怪点周围的区块半径。1 表示 3x3 区块。
+    # 实例世界加载后预加载出生点与刷怪点周围的区块半径。1 表示 3x3 区块，0 表示不预加载。
     radius: 0
+  obstacle-snapshot:
+    # 单个实例允许快照的障碍方块总数。0 表示禁用障碍快照，超限时拒绝启动副本。
+    max-blocks-per-instance: 100000
   instance-pool:
     # 是否启用副本实例池。启用后会预创建空闲实例世界，玩家进入副本时优先复用，降低开局卡顿。
     enable: true
@@ -44,11 +51,3 @@ performance:
     min-idle: 2
     # 每个副本最多缓存几个空闲实例世界，防止占用过多磁盘与内存。
     max-idle: 4
-    # 运行实例关闭后延迟多少 tick 再补充实例池。
-    refill-delay-ticks: 40
-    # 实例池构建间隔 tick。每次只启动一个异步构建，避免同一时间复制/加载多个世界。
-    build-interval-ticks: 60
-    # 插件启动或 /sd reload 后是否自动预热实例池。
-    auto-prepare-on-reload: true
-    # 副本结束后是否优先清理并归还已加载的实例世界，而不是直接卸载删除。
-    reuse-closed-worlds: true

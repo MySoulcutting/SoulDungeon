@@ -6,3 +6,8 @@ docs/.vitepress/cache
 docs/.vitepress/dist
 .narrafork/
 .worktrees/
+.DS_Store
+
+# 仅本地编译用的付费插件 jar（build.gradle.kts 的 compileOnly fileTree("libs")），
+# 不随仓库分发：克隆后需自备 MythicMobsPremium 才能编译。
+libs/

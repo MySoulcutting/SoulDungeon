@@ -6,6 +6,7 @@ data class DungeonParsedAction(
     val name: String,
     val params: Map<String, String>,
     val target: String?,
+    val area: String? = null,
     val raw: String,
 ) {
 
@@ -16,17 +17,24 @@ data class DungeonParsedAction(
 
 object DungeonActionParser {
 
-    private val actionPattern = Regex("^\\s*\\$([A-Za-z][A-Za-z0-9_-]*)\\s*\\{(.*)}\\s*(?:@([A-Za-z][A-Za-z0-9_-]*))?\\s*$")
+    private val actionPattern = Regex("^\\s*\\$([A-Za-z][A-Za-z0-9_-]*)\\s*\\{(.*)}\\s*(.*?)\\s*$")
+    private val targetPattern = Regex("@([A-Za-z][A-Za-z0-9_-]*)")
+    private val areaPattern = Regex("~\\[([^\\]]+)]")
 
     fun parse(raw: String): DungeonParsedAction {
         val match = actionPattern.matchEntire(raw)
             ?: error("动作格式无效：$raw")
         val name = match.groupValues[1].lowercase(Locale.ROOT)
         val params = parseParams(match.groupValues[2])
-        val target = match.groupValues.getOrNull(3)
+        val trailing = match.groupValues[3]
+        val target = targetPattern.find(trailing)
+            ?.groupValues?.get(1)
             ?.takeIf { it.isNotBlank() }
             ?.lowercase(Locale.ROOT)
-        return DungeonParsedAction(name, params, target, raw)
+        val area = areaPattern.find(trailing)
+            ?.groupValues?.get(1)
+            ?.takeIf { it.isNotBlank() }
+        return DungeonParsedAction(name, params, target, area, raw)
     }
 
     fun parseList(rawList: List<String>): List<DungeonParsedAction> {

@@ -1,6 +1,5 @@
 package com.whitesoul.souldungeon.dungeon.model.monster
 
-import com.whitesoul.souldungeon.dungeon.script.DungeonParsedAction
 import java.util.Locale
 import java.util.UUID
 
@@ -34,33 +33,17 @@ data class DungeonMonsterSpawnRule(
     val radius: Double = 0.0,
 )
 
-data class DungeonMonsterKillCondition(
-    val mobName: String,
-    val amount: Int,
-    val mobNames: List<String> = listOf(mobName),
-    val any: Boolean = false,
-) {
-
-    val normalizedMobName: String = mobName.lowercase(Locale.ROOT)
-    val normalizedMobNames: List<String> = mobNames.map { it.lowercase(Locale.ROOT) }.distinct()
-}
-
-data class DungeonMonsterGroupDefinition(
-    val id: String,
-    val autoStart: Boolean,
-    val spawnRules: List<DungeonMonsterSpawnRule>,
-    val killConditions: List<DungeonMonsterKillCondition>,
-    val startScript: List<DungeonParsedAction>,
-    val endScript: List<DungeonParsedAction>,
-    val nextGroups: List<String> = emptyList(),
-    val completeDungeon: Boolean = false,
-)
-
+/**
+ * 被追踪的副本怪物。
+ *
+ * @property ownerStageId 生成该怪物的阶段 ID。击杀数按阶段归集，供
+ *   `$condition{type=kill;...}` 的 stage 作用域（默认）使用。
+ */
 data class DungeonTrackedMob(
     val entityId: UUID,
     val mobName: String,
     val type: DungeonMonsterType,
-    val groupId: String,
+    val ownerStageId: String,
 ) {
 
     val normalizedMobName: String = mobName.lowercase(Locale.ROOT)

@@ -1,0 +1,33 @@
+# SoulDungeon 阶段配置示例
+#
+# 顶层每个节点即一个阶段，声明顺序就是推进顺序，第一个阶段在副本开始时自动进入。
+# 需要等待外部触发（如点击机关）时，把第一阶段的 condition 写成 $condition{type=data;...}，
+# 再由交互或任务脚本用 $data 写入该变量。
+#
+# 进入阶段时先执行 start 脚本、再按 spawn 刷怪；condition 全部成立后执行 end-script，
+# 最后按 next 跳转。next 可写阶段 ID，或 complete / fail；省略 next 视为通关。
+#
+# $kill / $kill-any 默认统计当前阶段的击杀数（scope=stage），
+# 需要跨阶段的总量要求时写 scope=dungeon。
+
+wave_1:
+  spawn:
+    - "$mob{type=VANILLA;name=ZOMBIE;point=0,80,0;amount=2;radius=2}"
+    - "$mob{type=VANILLA;name=SKELETON;point=2,80,0;amount=1;radius=2}"
+  condition:
+    - "$kill-any{mobname=ZOMBIE,SKELETON;amount=3} @system"
+  end-script:
+    - "$script{name=wave_cleared} @dungeon"
+  next: boss
+
+# 需要安装 MythicMobs，并在 MythicMobs 中配置 CaveBoss 后才能生成。
+boss:
+  spawn:
+    - "$mob{type=MYTHIC;name=CaveBoss;point=5,80,0;amount=1;level=1}"
+  condition:
+    - "$kill{mob=CaveBoss;amount=1} @system"
+  end-script:
+    - "$title{title=&a副本通关！;subtitle=&7奖励已发放;stay=60} @player"
+    - "$sound{name=UI_TOAST_CHALLENGE_COMPLETE;volume=1;pitch=1} @player"
+    - "$command{sender=console;command=say <player> 完成了示例副本} @player"
+  next: complete

@@ -1,0 +1,24 @@
+# SoulDungeon 交互示例：点击机关开门。
+# 每个交互一个文件，文件名即交互 ID。
+type: BLOCK_INTERACT
+# 是否仅触发一次
+first: true
+# 副本启动时自动启用（否则需 $interact{name=...;operation=start} 启动）
+auto-start: true
+
+parameter:
+  # 点击的方块坐标（instance 世界坐标）
+  location: "1,80,-2"
+  # RIGHT / LEFT / ANY
+  action: "RIGHT"
+  # 触发所需权限，none 表示无权限要求
+  permission: "none"
+
+script:
+  - "$message{text=&e机关被启动了，石门缓缓开启...} @self"
+  - "$obstacle{group=door_1;operation=delete} @dungeon"
+  # 写入实例变量；配一个以 $condition{type=data;key=door_opened;value=yes} 为条件的阶段，
+  # 就能实现"点击机关才推进流程"。示例流程由 stages.yml 的 next 串联，故这里只记录状态。
+  - "$data{key=door_opened;value=yes} @dungeon"
+  # 需要机关直接切换阶段时改用：$stage{next=boss} @dungeon
+  # 需要切换并清掉当前阶段残留怪物时：$stage{next=boss;clear-mobs=stage} @dungeon

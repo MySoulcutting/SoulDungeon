@@ -1,10 +1,13 @@
+# SoulDungeon 副本主配置
+# 与 stages.yml（阶段流程）、task.yml（定时任务）、interacts/*.yml（交互）共同描述一个副本。
+
 # 副本显示名，用于命令提示和消息展示。
 display-name: "示例副本"
 # 副本介绍文本，/sd info 会按行显示。
 description:
-  - "&7这是 SoulDungeon 0.2.0 示例副本，包含原版怪物波次与 MythicMobs Boss 示例。"
+  - "&7这是 SoulDungeon 示例副本，包含原版怪物阶段与 MythicMobs Boss 阶段。"
   - "&7请先使用 /sd import world 导入地图模板，再使用 /sd start example 测试。"
-  - "&7Boss 组需要安装 MythicMobs 且存在 CaveBoss 怪物配置。"
+  - "&7Boss 阶段需要安装 MythicMobs 且存在 CaveBoss 怪物配置。"
 
 map:
   # 地图模式。INSTANCE 表示每次挑战都基于模板创建独立实例世界。
@@ -16,3 +19,55 @@ map:
 spawn: "world,0,80,0,0,0"
 # 离开副本后的固定返回点。删除该节点则返回玩家进入副本前的位置。
 leave-location: "world,0,80,0,0,0"
+
+# 副本启动条件。全部通过才会创建实例，可用动作：
+#   $permission{node=xxx;message=xxx}
+#   $team{min=1;max=5;message=xxx}
+#   $item{material=DIAMOND;amount=1;message=xxx}
+#   $level{min=10;message=xxx}
+# start-condition:
+#   - "$level{min=0;message=&c等级不足} @player"
+
+# @init 脚本：实例创建完成、玩家传送前执行，无玩家上下文。
+# init-script:
+#   - "$data{key=opened;value=yes} @dungeon"
+
+# 开始脚本：玩家传送进入副本后执行。
+# start-script:
+#   - "$message{text=&a挑战开始！} @player"
+
+# 通关脚本：$end{type=COMPLETE} 判定后、传送返回前执行（内部的 $end 会被忽略，避免递归）。
+# complete-script:
+#   - "$reward{group=default} @player"
+#   - "$message{text=&a副本通关！} @player"
+
+# 失败脚本：$end{type=FAILURE} 判定后执行。
+# fail-script:
+#   - "$message{text=&c挑战失败，再接再厉。} @player"
+
+# 顶层脚本组：可被 $script{name=...}、$delay{time=...;script=...}、$condition{then=...} 引用。
+scripts:
+  wave_cleared:
+    - "$message{text=&a第一波已清理，准备迎战 Boss。} @player"
+    - "$sound{name=ENTITY_PLAYER_LEVELUP;volume=1;pitch=1} @player"
+
+# 区域定义，格式 x1,y1,z1/x2,y2,z2，配合脚本 ~[区域] 与 <area:...> 占位符使用。
+# areas:
+#   boss_room: "0,75,-10/10,85,0"
+
+# 复活设置。enable=true 时玩家死亡自动在副本出生点复活；
+# all-death-timeout 为全员死亡后判定失败的秒数，0 表示立即失败。
+revive:
+  enable: true
+  all-death-timeout: 10
+
+# 障碍区域。实例启动时会快照区域方块，$obstacle{group=door_1;operation=delete} 清除、
+# operation=restore 恢复。区域格式：x1,y1,z1/x2,y2,z2。
+obstacles:
+  door_1: "0,79,-3/2,82,-3"
+
+# 奖励组。通过脚本动作 $reward{group=default} 发放，组内是普通脚本动作。
+rewards:
+  default:
+    - "$command{sender=console;command=say <player:name> 获得了示例副本奖励} @player"
+    - "$message{text=&a你获得了副本奖励！} @player"
