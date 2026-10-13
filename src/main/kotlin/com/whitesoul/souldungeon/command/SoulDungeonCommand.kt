@@ -430,14 +430,14 @@ object SoulDungeonCommand {
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val reload = subCommand {
         execute<ProxyCommandSender> { sender, _, _ ->
             reload(sender)
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val `import` = subCommand {
         dynamic("world") {
             suggestionUncheck<ProxyCommandSender> { _, _ -> Bukkit.getWorlds().map { it.name } }
@@ -450,14 +450,14 @@ object SoulDungeonCommand {
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val instances = subCommand {
         execute<ProxyCommandSender> { sender, _, _ ->
             listInstances(sender)
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val stop = subCommand {
         dynamic("instance") {
             suggestionUncheck<ProxyCommandSender> { _, _ -> DungeonRuntime.runningInstances.map { it.id } }
@@ -470,14 +470,14 @@ object SoulDungeonCommand {
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val complete = subCommand {
         execute<ProxyCommandSender> { sender, _, _ ->
             completeDungeon(sender)
         }
     }
 
-    @CommandBody
+    @CommandBody(permission = "souldungeon.admin")
     val fail = subCommand {
         execute<ProxyCommandSender> { sender, _, _ ->
             failDungeon(sender)
