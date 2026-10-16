@@ -2,7 +2,7 @@
 
 SoulDungeon 是一个基于 TabooLib 的 Minecraft 副本插件。它用 YAML 组合地图实例、怪物波次、任务、区域、交互、障碍、奖励和阶段流程，适合制作刷怪副本、Boss 战与剧情关卡。
 
-当前构建版本为 `1.0.0`。本文只描述仓库中已经实现的行为，不包含 `SPEC.md` 中尚未实现的规划功能。
+当前构建版本为 `1.1.0`。本文只描述仓库中已经实现的行为，不包含 `SPEC.md` 中尚未实现的规划功能。
 
 ## 已实现功能
 
@@ -33,7 +33,7 @@ SoulDungeon 是一个基于 TabooLib 的 Minecraft 副本插件。它用 YAML �
 bash ./gradlew build
 ```
 
-产物位于 `build/libs/SoulDungeon-1.0.0.jar`。将 JAR 放入服务端 `plugins` 目录并启动服务器，插件会释放主配置和示例副本。
+产物位于 `build/libs/SoulDungeon-1.1.0.jar`。将 JAR 放入服务端 `plugins` 目录并启动服务器，插件会释放主配置和示例副本。
 
 首次启动后的主要目录：
 

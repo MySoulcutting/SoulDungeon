@@ -21,12 +21,15 @@ taboolib {
         dependencies {
             name("MythicMobs").optional(true)
             name("Vault").optional(true)
+            name("WorldEdit").optional(true)
         }
     }
 }
 
 repositories {
     mavenCentral()
+    // WorldEdit API，用于可选的 .schem 导入
+    maven("https://maven.enginehub.org/repo/")
 }
 
 dependencies {
@@ -34,6 +37,12 @@ dependencies {
     compileOnly("ink.ptms.core:v12107:12107:mapped")
     compileOnly(kotlin("stdlib"))
     compileOnly(fileTree("libs"))
+    // 仅编译期依赖，运行时由服务端已安装的 WorldEdit / FastAsyncWorldEdit 提供。
+    // 排除它自带的 Bukkit/Spigot 坐标，避免与服务端 API 重复。
+    compileOnly("com.sk89q.worldedit:worldedit-bukkit:7.3.0") {
+        exclude(group = "org.bukkit")
+        exclude(group = "org.spigotmc")
+    }
 }
 
 tasks.withType<JavaCompile> {

@@ -13,9 +13,25 @@ import java.util.Locale
 object FileCopy {
 
     private val ignoredNames = setOf("session.lock", "uid.dat")
-    private val ignoredChunkTemplateNames = setOf("session.lock", "uid.dat", "playerdata", "stats", "advancements", "entities", "poi")
+
+    /**
+     * 允许复制到副本模板的世界级目录。未列出的目录（`playerdata`、`stats`、`advancements` 等玩家数据）
+     * 不会进入模板，因此不会随副本分发。
+     */
+    private val copiedWorldDirectories = setOf(
+        "region",     // 地形与生物群系
+        "entities",   // 实体：画、物品展示框、盔甲架、矿车、村民等地图自带内容
+        "poi",        // 兴趣点：工作站、床、传送门、蜂巢
+        "data",       // 世界数据：地图 ID 计数、随机序列、chunk ticket
+        "datapacks",  // 世界级数据包
+    )
+
     private val preservedRootFiles = setOf("level.dat")
-    private const val CHUNK_FOLDER = "region"
+
+    /** 无论位于哪一层都要跳过的名字。 */
+    private val ignoredChunkTemplateNames = setOf("session.lock", "uid.dat", "playerdata", "stats", "advancements")
+
+    private const val REGION_FOLDER = "region"
     private const val REGION_EXTENSION = ".mca"
 
     fun deleteDirectory(target: File) {
@@ -109,7 +125,7 @@ object FileCopy {
                 }
                 stats.fileCount++
                 stats.bytes += attrs.size()
-                if (relativeParts.firstOrNull() == CHUNK_FOLDER && file.fileName.toString().lowercase(Locale.ROOT).endsWith(REGION_EXTENSION)) {
+                if (relativeParts.firstOrNull() == REGION_FOLDER && file.fileName.toString().lowercase(Locale.ROOT).endsWith(REGION_EXTENSION)) {
                     stats.regionFiles++
                 }
                 return FileVisitResult.CONTINUE
@@ -129,12 +145,12 @@ object FileCopy {
         val first = relativeParts.first()
         if (relativeParts.size == 1) {
             return when {
-                directory -> first == CHUNK_FOLDER
+                directory -> first in copiedWorldDirectories
                 else -> first in preservedRootFiles
             }
         }
 
-        return first == CHUNK_FOLDER
+        return first in copiedWorldDirectories
     }
 
     private fun Path.toRelativeParts(): List<String> {

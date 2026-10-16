@@ -6,10 +6,12 @@ import com.whitesoul.souldungeon.dungeon.service.DungeonInstancePool
 import com.whitesoul.souldungeon.dungeon.service.DungeonMapService
 import com.whitesoul.souldungeon.dungeon.service.DungeonMonsterService
 import com.whitesoul.souldungeon.dungeon.service.DungeonRuntime
+import com.whitesoul.souldungeon.dungeon.service.DungeonSchemService
 import com.whitesoul.souldungeon.dungeon.service.DungeonService
 import com.whitesoul.souldungeon.dungeon.service.DungeonStageService
 import com.whitesoul.souldungeon.dungeon.service.DungeonTeamService
 import com.whitesoul.souldungeon.dungeon.service.DungeonVisualizeService
+import com.whitesoul.souldungeon.hook.WorldEditHook
 import com.whitesoul.souldungeon.perf.PerformanceBench
 import com.whitesoul.souldungeon.util.Message
 import org.bukkit.Bukkit
@@ -535,6 +537,34 @@ object SoulDungeonCommand {
     }
 
     @CommandBody(permission = "souldungeon.admin")
+    val schem = subCommand {
+        literal("import") {
+            dynamic("file") {
+                suggestionUncheck<ProxyCommandSender> { _, _ -> DungeonSchemService.availableSchematics() }
+                execute<ProxyCommandSender> { sender, context, _ ->
+                    importSchematic(sender, context["file"], context["file"])
+                }
+                dynamic("dungeon", optional = true) {
+                    execute<ProxyCommandSender> { sender, context, _ ->
+                        importSchematic(sender, context["file"], context["dungeon"])
+                    }
+                }
+            }
+            execute<ProxyCommandSender> { sender, _, _ ->
+                Message.send(sender, "&c用法：/sd schem import <蓝图名> [副本ID]")
+            }
+        }
+        literal("list") {
+            execute<ProxyCommandSender> { sender, _, _ -> listSchematics(sender) }
+        }
+        execute<ProxyCommandSender> { sender, _, _ ->
+            Message.send(sender, "&b蓝图命令：")
+            Message.send(sender, "&f/sd schem import <蓝图名> [副本ID] &7- 把 .schem 导入为副本地图模板")
+            Message.send(sender, "&f/sd schem list &7- 列出 schematics/ 下的蓝图")
+        }
+    }
+
+    @CommandBody(permission = "souldungeon.admin")
     val doctor = subCommand {
         dynamic("dungeon") {
             suggestionUncheck<ProxyCommandSender> { _, _ -> DungeonService.ids() }
@@ -596,7 +626,7 @@ object SoulDungeonCommand {
 
 
     private fun sendHelp(sender: ProxyCommandSender) {
-        Message.send(sender, "&bSoulDungeon &7v1.0.0 命令帮助")
+        Message.send(sender, "&bSoulDungeon &7v1.1.0 命令帮助")
         Message.send(sender, "&f/sd list &7- 查看可挑战副本")
         Message.send(sender, "&f/sd info <副本> &7- 查看副本信息")
         Message.send(sender, "&f/sd start <副本> [参数...] &7- 开始副本（队伍一起进入）")
@@ -785,6 +815,44 @@ object SoulDungeonCommand {
                 Message.send(sender, "&c${result.message}")
             }
         }
+    }
+
+    private fun importSchematic(sender: ProxyCommandSender, fileName: String, dungeonId: String?) {
+        if (!check(sender, "souldungeon.admin")) {
+            return
+        }
+        if (!WorldEditHook.isAvailable()) {
+            Message.send(sender, "&c未安装或未启用 WorldEdit / FastAsyncWorldEdit，无法导入 .schem。")
+            return
+        }
+        val targetId = dungeonId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fileName.trim().lowercase()
+        Message.send(sender, "&e正在导入蓝图 $fileName，大蓝图会短暂卡顿……")
+        DungeonSchemService.importAsync(fileName, targetId).thenAccept { result ->
+            if (result.success) {
+                val report = DungeonService.reload()
+                DungeonInstancePool.reload(DungeonService.dungeons)
+                Message.send(sender, "&a${result.message}")
+                Message.send(sender, "&7副本配置已重载：加载 ${report.loaded} 个副本，失败 ${report.failed} 个。")
+                report.errors.take(5).forEach { error -> Message.send(sender, "&c- $error") }
+            } else {
+                Message.send(sender, "&c${result.message}")
+            }
+        }
+    }
+
+    private fun listSchematics(sender: ProxyCommandSender) {
+        if (!check(sender, "souldungeon.admin")) {
+            return
+        }
+        val schematics = DungeonSchemService.availableSchematics()
+        if (schematics.isEmpty()) {
+            Message.send(sender, "&7没有找到 .schem 蓝图。")
+            Message.send(sender, "&7把 WorldEdit 保存的 .schem 放到：&f${DungeonSchemService.schematicFolder.path}")
+            return
+        }
+        Message.send(sender, "&b可用蓝图（${schematics.size}）")
+        schematics.forEach { name -> Message.send(sender, "&7- &f$name") }
     }
 
     private fun listInstances(sender: ProxyCommandSender) {

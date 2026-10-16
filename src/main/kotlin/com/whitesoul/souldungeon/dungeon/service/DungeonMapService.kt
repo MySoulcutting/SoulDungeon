@@ -72,7 +72,9 @@ object DungeonMapService {
     }
 
     private fun startWorldImport(worldName: String, future: CompletableFuture<DungeonOperationResult>) {
-        val source = File(Bukkit.getWorldContainer(), worldName)
+        val world = Bukkit.getWorld(worldName)
+        // 世界的实际目录不一定等于 worldContainer/<世界名>（自定义目录、多世界插件）。
+        val source = world?.worldFolder ?: File(Bukkit.getWorldContainer(), worldName)
         if (!source.exists() || !source.isDirectory) {
             future.complete(DungeonOperationResult.failure("找不到世界目录：${source.path}"))
             return
@@ -85,24 +87,72 @@ object DungeonMapService {
             return
         }
 
-        // 先在主线程刷新已加载世界，再将大量文件复制移到异步线程。
-        Bukkit.getWorld(worldName)?.save()
+        // 复制前必须让区块数据真正落盘，否则异步复制可能读到写了一半的 region 文件。
+        flushWorldData()
         submitAsync {
-            val copyResult = runCatching { FileCopy.copyChunkWorldDirectory(source, target) }
-                .onFailure { runCatching { FileCopy.deleteDirectory(target) } }
+            val outcome = runCatching {
+                val sourceStats = FileCopy.collectChunkWorldTemplateStats(source)
+                FileCopy.copyChunkWorldDirectory(source, target)
+                val targetStats = FileCopy.collectChunkWorldTemplateStats(target)
+                if (sourceStats.fileCount == targetStats.fileCount && sourceStats.bytes == targetStats.bytes) {
+                    ImportOutcome.Verified(targetStats)
+                } else {
+                    FileCopy.deleteDirectory(target)
+                    ImportOutcome.Failed(
+                        "导入地图失败：复制结果与源世界不一致（文件数 ${sourceStats.fileCount} → ${targetStats.fileCount}，" +
+                            "字节 ${sourceStats.bytes} → ${targetStats.bytes}），已回滚。请先执行 /save-all flush 后重试。"
+                    )
+                }
+            }.getOrElse { throwable ->
+                runCatching { FileCopy.deleteDirectory(target) }
+                ImportOutcome.Failed("导入地图失败：${throwable.message ?: throwable.javaClass.simpleName}")
+            }
+
             submit {
-                val result = copyResult.fold(
-                    onSuccess = {
+                val result = when (outcome) {
+                    is ImportOutcome.Verified -> {
                         val configMessage = createDefaultDungeonConfig(worldName)
-                        DungeonOperationResult.success("地图 $worldName 的区块数据已导入到 ${target.path}，$configMessage")
-                    },
-                    onFailure = { throwable ->
-                        DungeonOperationResult.failure("导入地图失败：${throwable.message ?: throwable.javaClass.simpleName}")
-                    },
-                )
+                        DungeonOperationResult.success(
+                            "地图 $worldName 已导入到 ${target.path}" +
+                                "（${outcome.stats.fileCount} 个文件，其中 ${outcome.stats.regionFiles} 个 region），$configMessage"
+                        )
+                    }
+
+                    is ImportOutcome.Failed -> DungeonOperationResult.failure(outcome.message)
+                }
                 future.complete(result)
             }
         }
+    }
+
+    /**
+     * 强制把区块数据写入磁盘。
+     *
+     * `World#save()` 只触发保存，并不保证返回时数据已经写完；而 region 文件是原地随机写的，
+     * 边写边复制会得到撕裂的区块数据（副本里表现为地形碎片与虚空）。
+     * `/save-all flush` 是原版命令，会阻塞到写入完成，代价是短暂冻结服务器。
+     *
+     * 这里不用 `World#save(boolean flush)`：编译期依赖的 Bukkit API 只有无参 `save()`。
+     * 命令不可用时退回普通 `save()`，由导入后的文件数与字节数校验兜底。
+     */
+    private fun flushWorldData() {
+        val dispatched = runCatching {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "save-all flush")
+        }.getOrElse { throwable ->
+            Bukkit.getLogger().warning("[SoulDungeon] 执行 save-all flush 失败：${throwable.message}")
+            false
+        }
+        if (!dispatched) {
+            Bukkit.getLogger().warning("[SoulDungeon] save-all flush 不可用，退回 World#save()，导入结果将由文件校验兜底。")
+            Bukkit.getWorlds().forEach { it.save() }
+        }
+    }
+
+    private sealed interface ImportOutcome {
+
+        data class Verified(val stats: FileCopy.TemplateStats) : ImportOutcome
+
+        data class Failed(val message: String) : ImportOutcome
     }
 
     @Suppress("DEPRECATION")
@@ -143,7 +193,7 @@ object DungeonMapService {
                 val mainThreadStart = System.nanoTime()
                 val result = runCatching {
                     val loadStart = System.nanoTime()
-                    val world = loadInstanceWorld(worldName)
+                    val world = createEmptyWorld(worldName)
                     val loadMillis = elapsedMillis(loadStart)
                     if (!world.name.equals(worldName, ignoreCase = true)) {
                         error("实例世界名异常：期望 $worldName，实际 ${world.name}")
@@ -215,12 +265,18 @@ object DungeonMapService {
         }
     }
 
-    private fun loadInstanceWorld(worldName: String): World {
+    /**
+     * 用空区块生成器创建或加载一个世界。
+     *
+     * 实例世界的地形完全来自模板的 region 数据，空生成器保证缺失区块不会生成多余地形；
+     * `.schem` 导入也用同一个生成器来承接粘贴。
+     */
+    internal fun createEmptyWorld(worldName: String): World {
         val creator = WorldCreator(worldName)
         creator.generator(emptyChunkGenerator)
         creator.generateStructures(false)
         return Bukkit.createWorld(creator)
-            ?: error("Bukkit 无法加载实例世界：$worldName")
+            ?: error("Bukkit 无法创建世界：$worldName")
     }
 
     private fun preloadKeyChunks(world: World, definition: DungeonDefinition): Int {
@@ -238,6 +294,15 @@ object DungeonMapService {
             if (world.loadChunk(chunkX, chunkZ, false)) {
                 loaded++
             }
+        }
+        // loadChunk(..., generate = false) 失败说明模板里没有这些区块的数据，
+        // 玩家走到那里只会看到虚空，所以明确告警而不是静默跳过。
+        val failed = chunks.size - loaded
+        if (failed > 0) {
+            Bukkit.getLogger().warning(
+                "[SoulDungeon] 实例世界 ${world.name} 有 $failed/${chunks.size} 个关键区块未加载成功，" +
+                    "地图模板 maps/${definition.mapWorld} 可能缺少这些区块的数据。"
+            )
         }
         return loaded
     }
@@ -268,42 +333,62 @@ object DungeonMapService {
     }
 
     private fun createDefaultDungeonConfig(worldName: String): String {
-        val dungeonFolder = File(getDataFolder(), "dungeons/$worldName")
-        val optionFile = File(dungeonFolder, "option.yml")
-        if (optionFile.exists()) {
-            return "副本默认配置已存在，未覆盖：dungeons/$worldName/option.yml"
-        }
-
-        dungeonFolder.mkdirs()
-        optionFile.writeText(buildDefaultDungeonConfig(worldName), Charsets.UTF_8)
-        return "已创建副本默认配置：dungeons/$worldName/option.yml"
+        val spawn = Bukkit.getWorld(worldName)?.spawnLocation
+        return writeDefaultDungeonConfig(
+            dungeonId = worldName,
+            spawnWorld = worldName,
+            x = spawn?.x ?: 0.0,
+            y = spawn?.y ?: 80.0,
+            z = spawn?.z ?: 0.0,
+            yaw = spawn?.yaw ?: 0f,
+            pitch = spawn?.pitch ?: 0f,
+        )
     }
 
-    private fun buildDefaultDungeonConfig(worldName: String): String {
-        val spawn = Bukkit.getWorld(worldName)?.spawnLocation
-        val x = spawn?.x ?: 0.0
-        val y = spawn?.y ?: 80.0
-        val z = spawn?.z ?: 0.0
-        val yaw = spawn?.yaw ?: 0f
-        val pitch = spawn?.pitch ?: 0f
+    /**
+     * 写入副本骨架配置，已存在时不覆盖。
+     *
+     * `.schem` 导入会在临时世界卸载之后调用它，所以出生点由调用方直接给出，而不是从已加载的世界读取。
+     */
+    internal fun writeDefaultDungeonConfig(
+        dungeonId: String,
+        spawnWorld: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        yaw: Float,
+        pitch: Float,
+    ): String {
+        val dungeonFolder = File(getDataFolder(), "dungeons/$dungeonId")
+        val optionFile = File(dungeonFolder, "option.yml")
+        if (optionFile.exists()) {
+            return "副本默认配置已存在，未覆盖：dungeons/$dungeonId/option.yml"
+        }
+        dungeonFolder.mkdirs()
+        val spawnText = "$spawnWorld,$x,$y,$z,$yaw,$pitch".yamlQuote()
+        optionFile.writeText(buildDefaultDungeonConfig(dungeonId, spawnText), Charsets.UTF_8)
+        return "已创建副本默认配置：dungeons/$dungeonId/option.yml"
+    }
+
+    private fun buildDefaultDungeonConfig(dungeonId: String, spawnText: String): String {
         return """
             # 副本显示名，用于命令提示和消息展示。
-            display-name: ${worldName.yamlQuote()}
+            display-name: ${dungeonId.yamlQuote()}
             # 副本介绍文本，/sd info 会按行显示。
             description:
-              - "&7这是由 /sd import 自动创建的默认副本配置。"
-              - "&7每次挑战都会基于 maps/${worldName} 创建独立实例世界。"
+              - "&7这是由 /sd import 或 /sd schem import 自动创建的默认副本配置。"
+              - "&7每次挑战都会基于 maps/${dungeonId} 创建独立实例世界。"
 
             map:
               # 地图模式。INSTANCE 表示每次挑战都基于模板创建独立实例世界。
               mode: INSTANCE
-              # 地图模板世界名，对应插件目录下 maps/${worldName}。
-              world: ${worldName.yamlQuote()}
+              # 地图模板世界名，对应插件目录下 maps/${dungeonId}。
+              world: ${dungeonId.yamlQuote()}
 
             # 副本出生点，格式：world,x,y,z,yaw,pitch。INSTANCE 模式下 world 会自动替换为实例世界名。
-            spawn: ${"$worldName,$x,$y,$z,$yaw,$pitch".yamlQuote()}
+            spawn: $spawnText
             # 离开副本后的固定返回点。删除该节点则返回玩家进入副本前的位置。
-            # leave-location: ${"$worldName,$x,$y,$z,$yaw,$pitch".yamlQuote()}
+            # leave-location: $spawnText
         """.trimIndent() + "\n"
     }
 
