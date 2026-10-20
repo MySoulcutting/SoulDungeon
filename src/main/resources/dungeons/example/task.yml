@@ -1,4 +1,4 @@
-# SoulDungeon 任务配置示例（v1.1.0）
+# SoulDungeon 任务配置示例（v1.2.0）
 # 任务没有触发者，脚本一律以 @dungeon 语义执行。
 #
 # auto-start: 副本启动时自动启动的任务 ID 列表。

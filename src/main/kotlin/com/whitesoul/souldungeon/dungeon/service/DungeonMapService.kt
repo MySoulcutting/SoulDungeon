@@ -135,7 +135,7 @@ object DungeonMapService {
      * 这里不用 `World#save(boolean flush)`：编译期依赖的 Bukkit API 只有无参 `save()`。
      * 命令不可用时退回普通 `save()`，由导入后的文件数与字节数校验兜底。
      */
-    private fun flushWorldData() {
+    internal fun flushWorldData() {
         val dispatched = runCatching {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "save-all flush")
         }.getOrElse { throwable ->

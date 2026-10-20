@@ -191,7 +191,12 @@ object SoulDungeonCommand {
                 val player = sender.asPlayer() ?: return@execute
                 DungeonEditorService.markEditing(player, false)
                 val result = DungeonRuntime.leave(player)
-                Message.send(sender, if (result.success) "&a已退出编辑模式。" else "&c${result.message}")
+                if (result.success) {
+                    Message.send(sender, "&a已退出编辑模式。")
+                    Message.send(sender, "&7注意：方块改动不会写回模板，需要保留建筑请用 &f/sd editor save&7。")
+                } else {
+                    Message.send(sender, "&c${result.message}")
+                }
             }
         }
         literal("wand") {
@@ -404,6 +409,13 @@ object SoulDungeonCommand {
                 } else {
                     Message.send(sender, "&7当前显示：&f${current.joinToString("、") { it.name.lowercase() }}")
                 }
+            }
+        }
+        literal("save") {
+            execute<ProxyCommandSender> { sender, _, _ ->
+                val player = sender.asPlayer() ?: return@execute
+                val result = DungeonEditorService.saveWorldToTemplate(player)
+                Message.send(sender, if (result.startsWith("已保存")) "&a$result" else "&c$result")
             }
         }
         literal("menu") {
@@ -626,7 +638,7 @@ object SoulDungeonCommand {
 
 
     private fun sendHelp(sender: ProxyCommandSender) {
-        Message.send(sender, "&bSoulDungeon &7v1.1.0 命令帮助")
+        Message.send(sender, "&bSoulDungeon &7v1.2.0 命令帮助")
         Message.send(sender, "&f/sd list &7- 查看可挑战副本")
         Message.send(sender, "&f/sd info <副本> &7- 查看副本信息")
         Message.send(sender, "&f/sd start <副本> [参数...] &7- 开始副本（队伍一起进入）")

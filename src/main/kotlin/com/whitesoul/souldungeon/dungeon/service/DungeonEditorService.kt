@@ -2,9 +2,12 @@ package com.whitesoul.souldungeon.dungeon.service
 
 import com.whitesoul.souldungeon.dungeon.model.DungeonInstance
 import com.whitesoul.souldungeon.dungeon.model.DungeonLocation
+import com.whitesoul.souldungeon.dungeon.model.DungeonMapMode
 import com.whitesoul.souldungeon.dungeon.model.interact.DungeonInteractType
 import com.whitesoul.souldungeon.dungeon.model.monster.DungeonMonsterType
+import com.whitesoul.souldungeon.util.FileCopy
 import com.whitesoul.souldungeon.util.Message
+import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -12,6 +15,7 @@ import org.bukkit.inventory.ItemStack
 import taboolib.common.platform.function.getDataFolder
 import taboolib.module.configuration.Configuration
 import java.io.File
+import java.nio.file.Files
 import java.util.UUID
 
 /**
@@ -359,6 +363,81 @@ object DungeonEditorService {
 
     fun currentVisualizeTargets(player: Player): Set<DungeonVisualizeService.Target> {
         return DungeonVisualizeService.activeTargets(player)
+    }
+
+    /**
+     * 把当前编辑实例的方块写回地图模板。
+     *
+     * 编辑器此前的保存只覆盖配置（区域、障碍、刷怪点等），方块改动会随实例世界一起销毁。
+     * 这条命令把实例世界目录复制回 `maps/<副本ID>`，旧模板自动备份到 `maps/.backup/<副本ID>`。
+     */
+    fun saveWorldToTemplate(player: Player): String {
+        val instance = DungeonRuntime.getInstance(player) ?: return EDIT_INSTANCE_HINT
+        if (!isEditing(player)) {
+            return "只有编辑模式可以保存地图：/sd editor edit <副本>"
+        }
+        val definition = instance.definition
+        if (definition.mapMode != DungeonMapMode.INSTANCE) {
+            return "副本 ${definition.id} 使用 STATIC 模式，方块改动本来就保留在世界里，不需要写回模板。"
+        }
+        val worldName = instance.worldName ?: return "找不到当前实例世界。"
+        val world = Bukkit.getWorld(worldName) ?: return "找不到当前实例世界：$worldName"
+        val template = File(getDataFolder(), "maps/${definition.mapWorld}")
+        val staging = File(getDataFolder(), "maps/.staging-${definition.mapWorld}")
+        val backup = File(getDataFolder(), "maps/.backup/${definition.mapWorld}")
+
+        // region 文件是原地随机写的，不先落盘就复制会拿到撕裂的区块数据。
+        DungeonMapService.flushWorldData()
+
+        val copied = runCatching {
+            FileCopy.deleteDirectory(staging)
+            val sourceFolder = world.worldFolder
+            val expected = FileCopy.collectChunkWorldTemplateStats(sourceFolder)
+            FileCopy.copyChunkWorldDirectory(sourceFolder, staging)
+            val actual = FileCopy.collectChunkWorldTemplateStats(staging)
+            if (expected.fileCount != actual.fileCount || expected.bytes != actual.bytes) {
+                error(
+                    "复制结果与实例世界不一致（文件数 ${expected.fileCount} → ${actual.fileCount}，" +
+                        "字节 ${expected.bytes} → ${actual.bytes}）"
+                )
+            }
+            actual
+        }.getOrElse { throwable ->
+            runCatching { FileCopy.deleteDirectory(staging) }
+            return "保存地图失败：${throwable.message ?: throwable.javaClass.simpleName}"
+        }
+
+        // 先把现有模板挪到备份，再让暂存目录就位；任一步失败都能回退。
+        val replaced = runCatching {
+            if (template.exists()) {
+                FileCopy.deleteDirectory(backup)
+                backup.parentFile?.mkdirs()
+                Files.move(template.toPath(), backup.toPath())
+            }
+            Files.move(staging.toPath(), template.toPath())
+        }
+        if (replaced.isFailure) {
+            runCatching { FileCopy.deleteDirectory(staging) }
+            return "替换模板失败：${replaced.exceptionOrNull()?.message ?: "未知错误"}（旧模板可能已移到 ${backup.path}）"
+        }
+
+        // 模板变了，空闲实例池必须按新模板重建。即使配置重载失败也要重建，
+        // 否则实例池会继续用旧模板预热，保存看起来"没生效"。
+        val poolNote = DungeonService.reloadOne(definition.id).fold(
+            onSuccess = { reloaded ->
+                DungeonInstancePool.reloadDefinition(reloaded)
+                ""
+            },
+            onFailure = { throwable ->
+                DungeonInstancePool.reloadDefinition(definition)
+                "（注意：副本配置重载失败——${throwable.message ?: "未知错误"}，" +
+                    "实例池已按旧配置重建，建议执行 /sd doctor ${definition.id}）"
+            },
+        )
+
+        return "已保存地图到 maps/${definition.mapWorld}" +
+            "（${copied.fileCount} 个文件，其中 ${copied.regionFiles} 个 region），" +
+            "旧模板备份在 maps/.backup/${definition.mapWorld}。当前这份实例不会变，重进副本即可看到新内容。$poolNote"
     }
 
     private fun stagesConfig(instance: DungeonInstance): Configuration {
